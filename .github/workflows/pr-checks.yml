@@ -61,7 +61,7 @@ jobs:
         run: docker build -t devops-assessment:pr-${{ github.sha }} .
 
       - name: Run Trivy scan (Fail on CRITICAL)
-        uses: aquasecurity/trivy-action@0.29.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: devops-assessment:pr-${{ github.sha }}
           format: table
