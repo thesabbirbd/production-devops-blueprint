@@ -1,0 +1,69 @@
+// Discover all running Docker containers via the Docker Engine socket
+discovery.docker "containers" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "5s"
+}
+
+// Normalize container metadata into clean, low-cardinality stream labels
+discovery.relabel "containers" {
+  targets = discovery.docker.containers.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_log_stream"]
+    target_label  = "stream"
+  }
+}
+
+// Tail container stdout/stderr logs and forward to JSON processing pipeline
+loki.source.docker "docker_logs" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.relabel.containers.output
+  relabel_rules = discovery.relabel.containers.rules
+  forward_to    = [loki.process.parse_app_json.receiver]
+}
+
+// Parse structured JSON fields from the FastAPI app while keeping label cardinality low.
+// Only bounded fields (level, environment) become indexed stream labels; high-cardinality
+// fields (request_id, path, duration_ms, status_code) remain queryable via LogQL `| json`.
+loki.process "parse_app_json" {
+  stage.match {
+    selector = "{container="devops-app"}"
+
+    stage.json {
+      expressions = {
+        level       = "level",
+        environment = "environment",
+        path        = "path",
+        status_code = "status_code",
+        request_id  = "request_id",
+        duration_ms = "duration_ms",
+      }
+    }
+
+    stage.labels {
+      values = {
+        level       = "",
+        environment = "",
+      }
+    }
+  }
+
+  forward_to = [loki.write.local_loki.receiver]
+}
+
+loki.write "local_loki" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

@@ -1,0 +1,15 @@
+[Unit]
+Description=Production Server System Health Check
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/system_health.sh --disk 80 --cpu 90 --mem 85 --log-file /var/log/system_health.log
+# Exit codes 1 (warning) and 2 (critical) are expected monitoring signals, not unit crashes
+SuccessExitStatus=0 1 2
+Nice=10
+ProtectSystem=strict
+ReadWritePaths=/var/log
+NoNewPrivileges=true
+PrivateTmp=true

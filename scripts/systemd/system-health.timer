@@ -1,0 +1,12 @@
+[Unit]
+Description=Run System Health Check every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=15s
+Persistent=true
+Unit=system-health.service
+
+[Install]
+WantedBy=timers.target

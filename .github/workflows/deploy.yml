@@ -1,0 +1,94 @@
+name: Build, Push & Deploy to EC2
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write # Required for AWS OIDC
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  build-and-push:
+    name: Multi-Arch Build & Push (GHCR)
+    runs-on: ubuntu-24.04
+    outputs:
+      image_tag: ${{ steps.meta.outputs.sha_tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute Tags (SHA + SemVer)
+        id: meta
+        run: |
+          APP_VER=$(cat VERSION | tr -d '[:space:]')
+          SHORT_SHA=$(echo "${GITHUB_SHA}" | cut -c1-7)
+          echo "app_ver=${APP_VER}" >> "$GITHUB_OUTPUT"
+          echo "sha_tag=sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: |
+            APP_VERSION=${{ steps.meta.outputs.app_ver }}
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.meta.outputs.sha_tag }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:v${{ steps.meta.outputs.app_ver }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy-ec2:
+    name: Deploy to EC2 via SSM + Smoke Test + Rollback
+    runs-on: ubuntu-24.04
+    needs: build-and-push
+    if: vars.EC2_INSTANCE_ID != ''
+    steps:
+      - name: Configure AWS Credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Deploy & Verify with Auto-Rollback
+        env:
+          NEW_IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ needs.build-and-push.outputs.image_tag }}
+          INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+        run: |
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --parameters commands="[
+              'set -euo pipefail',
+              'PREV_IMAGE=\$(docker inspect --format=\"{{.Config.Image}}\" devops-app 2>/dev/null || echo \"\")',
+              'docker pull ${NEW_IMAGE}',
+              'docker stop devops-app || true',
+              'docker rm devops-app || true',
+              'docker run -d --name devops-app --restart unless-stopped -p 8080:8080 --read-only --tmpfs /tmp:size=64m --cap-drop ALL --security-opt no-new-privileges:true --log-driver=awslogs --log-opt awslogs-group=/devops-assessment/app --log-opt awslogs-stream=ec2-app ${NEW_IMAGE}',
+              'sleep 5',
+              'if ! curl -fsS http://127.0.0.1:8080/health; then echo \"Smoke test failed! Rolling back...\"; docker stop devops-app || true; docker rm devops-app || true; if [ -n \"\$PREV_IMAGE\" ]; then docker run -d --name devops-app --restart unless-stopped -p 8080:8080 \$PREV_IMAGE; fi; exit 1; fi',
+              'echo \"Deployment and /health smoke test succeeded!\"'
+            ]" \
+            --query "Command.CommandId" --output text)
+
+          aws ssm wait command-executed --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID"
+          aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID" --query "StandardOutputContent" --output text

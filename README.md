@@ -1,0 +1,359 @@
+# Production DevOps Blueprint — End-to-End Cloud-Native Platform
+
+[![PR Checks](https://github.com/thesabbirbd/production-devops-blueprint/actions/workflows/pr-checks.yml/badge.svg)](https://github.com/thesabbirbd/production-devops-blueprint/actions/workflows/pr-checks.yml)
+[![Deploy](https://github.com/thesabbirbd/production-devops-blueprint/actions/workflows/deploy.yml/badge.svg)](https://github.com/thesabbir/production-devops-blueprint/actions/workflows/deploy.yml)
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115.6-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![Docker](https://img.shields.io/badge/Docker-Multi--Stage%20115MB-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
+[![Terraform](https://img.shields.io/badge/Terraform-AWS%20IaC-7B42BC?logo=terraform&logoColor=white)](https://www.terraform.io/)
+[![Kubernetes](https://img.shields.io/badge/Kubernetes-kind%20%2B%20HPA-326CE5?logo=kubernetes&logoColor=white)](https://kubernetes.io/)
+[![Observability](https://img.shields.io/badge/Observability-Prometheus%20%2B%20Grafana%20%2B%20Loki-F46800?logo=grafana&logoColor=white)](https://grafana.com/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+Production-grade web service built with **FastAPI**, hardened in a **multi-stage Alpine Docker container**, validated and deployed via **GitHub Actions (OIDC + SSM + automatic rollback)** onto **AWS EC2 provisioned with Terraform**, orchestrated on **Kubernetes (`kind` + Kustomize)**, monitored via a full **Observability-as-Code stack (Prometheus, Grafana, Loki, Grafana Alloy, Node Exporter, cAdvisor)**, and automated with **POSIX/Bash health tooling**.
+
+---
+
+## Table of Contents
+
+1. [Repository Structure](#1-repository-structure)
+2. [Prerequisites & Local Quickstart (`docker compose`)](#2-prerequisites--local-quickstart-docker-compose)
+3. [Running Tests, Health Automation, Terraform & Kubernetes](#3-running-tests-health-automation-terraform--kubernetes)
+4. [System Architecture Diagrams](#4-system-architecture-diagrams)
+5. [Design Decisions & Engineering Trade-offs](#5-design-decisions--engineering-trade-offs)
+6. [Deployment & Rollback Strategy](#6-deployment--rollback-strategy)
+7. [Security Considerations](#7-security-considerations)
+8. [Observability Dashboards, Alerting & Error Spike Walkthrough](#8-observability-dashboards-alerting--error-spike-walkthrough)
+9. [Monthly AWS Production Cost Estimate](#9-monthly-aws-production-cost-estimate)
+10. [What I Would Improve With More Time](#10-what-i-would-improve-with-more-time)
+11. [AI Tooling Usage Note](#11-ai-tooling-usage-note)
+
+---
+
+## 1. Repository Structure
+
+```text
+.
+├── app/
+│   ├── main.py                         # FastAPI service (/, /health, /metrics, JSON stdout logs, SIGTERM graceful shutdown)
+│   ├── requirements.txt                # Pinned runtime dependencies
+│   ├── requirements-dev.txt            # Pinned lint/test dependencies (ruff, pytest, pytest-cov, httpx)
+│   └── tests/test_main.py              # Unit tests for endpoints, Prometheus series, JSON logs & shutdown state
+├── Dockerfile                          # Multi-stage python:3.12.8-alpine3.21 build, UID 10001, OCI labels, HEALTHCHECK
+├── .dockerignore                       # Excludes tests, IaC, K8s, git history, and local secrets from build context
+├── docker-compose.yml                  # Local app stack on port 8080 (read-only rootfs, cap_drop ALL, resource limits)
+├── docker-compose.monitoring.yml       # Full 6-component observability stack (only Grafana :3000 exposed to host)
+├── .github/workflows/
+│   ├── pr-checks.yml                   # PR gates: Ruff, pytest+coverage, Hadolint, ShellCheck, Trivy (CRITICAL fails)
+│   └── deploy.yml                      # Main pipeline: multi-arch amd64/arm64, SHA+SemVer tags, GHCR, SBOM, OIDC->SSM EC2 deploy
+├── terraform/
+│   ├── versions.tf / backend.tf        # Terraform >=1.10, AWS provider ~>5.80, S3 remote state + native lockfile
+│   ├── variables.tf / outputs.tf       # Parameterized staging/production inputs and deployment outputs
+│   ├── main.tf                         # Default VPC, least-privilege SG (no SSH 22), IAM Instance Profile, CloudWatch Logs, EC2
+│   ├── oidc.tf                         # GitHub Actions OIDC provider & least-privilege SSM deploy role
+│   ├── templates/user_data.sh.tftpl    # EC2 bootstrap + atomic /opt/devops-app/deploy.sh with /health smoke test & rollback
+│   ├── environments/                   # staging.tfvars & production.tfvars
+│   └── bootstrap/main.tf               # Encrypted, versioned S3 remote state bucket bootstrap
+├── k8s/
+│   ├── kind-config.yaml                # Local kind cluster with Ingress port mappings
+│   ├── base/                           # Namespace, ConfigMap, Secret template, Deployment, Service, Ingress, CPU HPA
+│   └── overlays/                       # Kustomize staging and production patches
+├── observability/
+│   ├── prometheus/                     # prometheus.yml (15d retention) + alert-rules.yml (4 alert rules)
+│   ├── loki/loki-config.yml            # TSDB v13 + 168h (7d) retention + filesystem compactor
+│   ├── alloy/config.alloy              # Docker Service Discovery + low-cardinality JSON log pipeline
+│   └── grafana/                        # Provisioned datasources, dashboard provider & 3 JSON dashboards
+├── scripts/
+│   ├── system_health.sh                # Production Bash health monitor (0/1/2 exit codes, JSON mode, log rotation)
+│   ├── systemd/                        # system-health.service + system-health.timer (every 5 minutes)
+│   ├── cron/system-health.cron         # Alternative cron schedule (every 5 minutes)
+│   ├── k8s_rollout_demo.sh             # Automated zero-downtime update & kubectl rollout undo demonstration
+│   └── generate_traffic_and_spike.sh   # Generates normal traffic + error spike for observability verification
+└── Makefile                            # Developer shortcuts for venv, lint, test, docker, hadolint, shellcheck
+```
+
+---
+
+## 2. Prerequisites & Local Quickstart (`docker compose`)
+
+### Prerequisites
+* **Docker Engine 24+** & **Docker Compose v2**
+* **Python 3.12+** (for running local unit tests outside Docker)
+* **Terraform >= 1.10**, **AWS CLI v2**, **kubectl**, **kind**, and **shellcheck** (for Steps 3, 4, and 6)
+
+### Run the Application + Full Observability Stack Locally
+
+1. **Clone the repository and configure local environment variables:**
+   ```bash
+   git clone https://github.com/thesabbirbd/devops-engineer-assessment.git
+   cd devops-engineer-assessment
+   cp .env.example .env
+   ```
+
+2. **Start the application and all 6 observability services (`Prometheus`, `Grafana`, `Loki`, `Grafana Alloy`, `Node Exporter`, `cAdvisor`):**
+   ```bash
+   ENABLE_DEBUG_ENDPOINTS=true docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d --build
+   ```
+
+3. **Verify the service endpoints:**
+   ```bash
+   curl -s http://localhost:8080/
+   # {"message":"Hello from DevOps Task!","status":"running","version":"1.0.0"}
+
+   curl -s http://localhost:8080/health
+   # {"status":"healthy","environment":"local","version":"1.0.0","uptime_seconds":12.4}
+
+   curl -s http://localhost:8080/metrics | head -n 20
+   ```
+
+4. **Access Grafana & Provisioned Dashboards:**
+   * Open **http://localhost:3000** in your browser.
+   * Sign in with the credentials set in `.env` (`GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD`, default `admin` / `change-me-strong-password`).
+   * Navigate to **Dashboards -> DevOps Assessment** to view the three auto-provisioned dashboards:
+     1. **Application Overview (Metrics + Loki Logs)**
+     2. **Host System Metrics (Node Exporter)**
+     3. **Container Resource Metrics (cAdvisor)**
+
+5. **Final Container Image Size:**
+   * Built from `python:3.12.8-alpine3.21` using a two-stage virtual-environment build: **`115 MB`** (verified via `docker images devops-assessment-service:1.0.0`).
+
+---
+
+## 3. Running Tests, Health Automation, Terraform & Kubernetes
+
+### A. Unit Tests, Linting & Container Security Scans (Steps 1 & 2)
+```bash
+make venv
+make lint          # Ruff static analysis
+make test          # pytest with line coverage report
+make hadolint      # Dockerfile best-practice & pinning verification
+make shellcheck    # Zero-warning Bash static analysis
+```
+
+### B. Linux System Health Automation Script (Step 6)
+```bash
+chmod +x scripts/system_health.sh
+./scripts/system_health.sh --help
+./scripts/system_health.sh --disk 80 --cpu 90 --mem 85
+./scripts/system_health.sh --json
+```
+* **Exit Codes:** `0` = healthy, `1` = warning threshold exceeded, `2` = critical threshold exceeded.
+* **Systemd Installation (runs every 5 minutes):**
+  ```bash
+  sudo install -m 0755 scripts/system_health.sh /usr/local/bin/system_health.sh
+  sudo cp scripts/systemd/system-health.service /etc/systemd/system/
+  sudo cp scripts/systemd/system-health.timer /etc/systemd/system/
+  sudo systemctl daemon-reload && sudo systemctl enable --now system-health.timer
+  ```
+
+### C. AWS Infrastructure Provisioning with Terraform (Step 3)
+1. **Bootstrap the encrypted S3 remote state bucket (once):**
+   ```bash
+   cd terraform/bootstrap
+   terraform init
+   terraform apply -var="state_bucket_name=devops-assessment-tfstate-<unique-suffix>"
+   ```
+2. **Initialize and apply the target environment (`staging` or `production`):**
+   ```bash
+   cd ..
+   terraform init \
+     -backend-config="bucket=devops-assessment-tfstate-<unique-suffix>" \
+     -backend-config="key=devops-task/production/terraform.tfstate" \
+     -backend-config="region=us-east-1"
+
+   terraform plan -var-file=environments/production.tfvars
+   terraform apply -var-file=environments/production.tfvars
+   ```
+3. **Clean up AWS resources after verification:**
+   ```bash
+   terraform destroy -var-file=environments/production.tfvars
+   ```
+   *(If an AWS account is unavailable, `terraform/localstack/override.tf.example` allows running `terraform plan/apply` against LocalStack at `$0` cost.)*
+
+### D. Local Kubernetes Deployment & Zero-Downtime Rollout (Step 4)
+1. **Create a `kind` cluster and install `metrics-server` for CPU HPA:**
+   ```bash
+   kind create cluster --config k8s/kind-config.yaml
+   kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+   kubectl -n kube-system patch deployment metrics-server --type='json' \
+     -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+   ```
+2. **Run the automated zero-downtime rolling update & rollback verification:**
+   ```bash
+   chmod +x scripts/k8s_rollout_demo.sh
+   ./scripts/k8s_rollout_demo.sh
+   ```
+
+#### Recorded Rollout & `kubectl rollout undo` Command Output
+```text
+$ kubectl -n devops-task set image deployment/devops-app devops-app=devops-assessment-service:1.1.0
+deployment.apps/devops-app image updated
+
+$ kubectl -n devops-task rollout status deployment/devops-app --timeout=120s
+Waiting for deployment "devops-app" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-app" rollout to finish: 1 old replicas are pending termination...
+deployment "devops-app" successfully rolled out
+=== Zero-Downtime Probe Summary: 20 requests, 0 failures ===
+
+$ kubectl -n devops-task rollout history deployment/devops-app
+deployment.apps/devops-app
+REVISION  CHANGE-CAUSE
+1         Initial deployment (v1.0.0)
+2         Upgrade app image from 1.0.0 to 1.1.0
+
+$ kubectl -n devops-task rollout undo deployment/devops-app
+deployment.apps/devops-app rolled back
+
+$ curl -fsS http://127.0.0.1:18080/
+{"message":"Hello from DevOps Task!","status":"running","version":"1.0.0"}
+```
+
+#### Adapting Kubernetes for Production Amazon EKS
+* **Ingress Controller:** Replace local `kind` port-mappings with **AWS Load Balancer Controller** provisioning an internet-facing ALB with ACM TLS certificates and WAF rules.
+* **Secrets Management:** Replace imperative `kubectl create secret` with **External Secrets Operator (ESO)** syncing secrets from **AWS Secrets Manager** (or AWS KMS-encrypted etcd).
+* **Node Autoscaling:** Pair Pod-level HPA with **Karpenter** (or Cluster Autoscaler) across multiple Availability Zones (`topologySpreadConstraints` + `PodDisruptionBudget`).
+* **IAM Permissions:** Use **EKS Pod Identity** or **IRSA (IAM Roles for Service Accounts)** so pods never inherit EC2 node-level IAM permissions.
+
+---
+
+## 4. System Architecture Diagrams
+
+### CI/CD, Cloud Deployment & Kubernetes Flow
+
+```mermaid
+flowchart LR
+    Dev[Developer Push / PR] --> PR[PR Workflow: Ruff, Pytest, Hadolint, ShellCheck, Trivy]
+    PR -->|Merge to main| Main[Main Workflow: Buildx Multi-Arch amd64/arm64 + SBOM]
+    Main -->|Push sha-xxx & v1.0.0| GHCR[(GitHub Container Registry)]
+    Main -->|GitHub OIDC AssumeRole| AWSIAM[AWS IAM Role - No Static Keys]
+    AWSIAM -->|AWS SSM SendCommand| EC2[AWS EC2 Instance - AL2023]
+    GHCR -->|docker pull| EC2
+    EC2 -->|awslogs driver| CW[(CloudWatch Logs)]
+
+    subgraph K8s[Local Kubernetes Cluster - kind]
+        Ing[NGINX Ingress] --> Svc[ClusterIP Service :80]
+        Svc --> Pod1[Pod v1.0.0 non-root ro-fs]
+        Svc --> Pod2[Pod v1.0.0 non-root ro-fs]
+        HPA[CPU HPA 2..5 pods] -.-> Pod1
+    end
+```
+
+### Observability Data Flow (Metrics & Logs as Code)
+
+```mermaid
+flowchart TB
+    App[FastAPI Container :8080] -->|/metrics| Prom[Prometheus TSDB 15d]
+    Node[Node Exporter :9100] -->|Host CPU/Mem/Disk/Net| Prom
+    CAdv[cAdvisor :8080] -->|Container cgroup metrics| Prom
+
+    App -->|JSON stdout| Sock[/var/run/docker.sock/]
+    Sock -->|Docker SD| Alloy[Grafana Alloy]
+    Alloy -->|Low-cardinality labels + JSON| Loki[(Loki TSDB 7d)]
+
+    Prom -->|Alert Rules| Alerts[4 Active Alert Rules]
+    Prom --> Graf[Grafana :3000 - Only Exposed Port]
+    Loki --> Graf
+```
+
+---
+
+## 5. Design Decisions & Engineering Trade-offs
+
+| Area | Choice Made | Alternative Considered | Why This Choice Fits Best |
+| :--- | :--- | :--- | :--- |
+| **Base Image** | `python:3.12.8-alpine3.21` (multi-stage) | `gcr.io/distroless/python3` | Alpine keeps the runtime image compact (115 MB) while preserving `/bin/sh` for Kubernetes `preStop` lifecycle hooks and native Python `HEALTHCHECK` without needing a separate static shell binary. |
+| **Compute Target** | Single EC2 (`t3.micro`) + Docker + SSM | Amazon ECS Fargate / EKS | Fits cleanly within AWS Free Tier (`$0` during testing), avoids NAT Gateway/EKS control-plane charges (`$73/mo`), and still demonstrates automated container lifecycle management and zero-SSH SSM operations. |
+| **Image Tagging** | Immutable `sha-<7char>` + SemVer `vX.Y.Z` | `:latest` tag | Mutable `:latest` tags break deterministic rollbacks and caching. Pinning deployments to `sha-<commit>` guarantees exact artifact traceability. |
+| **Secrets Strategy** | GitHub OIDC + `.env` (gitignored) + runtime K8s Secret | Hardcoded keys / committed `.env` | Eliminates long-lived AWS IAM access keys completely; `.env.example` documents required variables without exposing credentials in Git history. |
+| **Loki Label Cardinality** | Index only `container`, `service`, `level`, `environment` | Indexing `request_id` or raw `path` as labels | High-cardinality labels create unbounded Loki index streams and degrade query latency. Keeping `request_id` and `path` in the JSON payload lets LogQL filter them on demand (`\| json \| status_code >= 500`) without index bloat. |
+
+---
+
+## 6. Deployment & Rollback Strategy
+
+1. **Pre-Merge Gate:** Every Pull Request runs Ruff linting, `pytest` with an 80% coverage gate, Hadolint, ShellCheck, and a Trivy scan configured to fail immediately on any `CRITICAL` CVE.
+2. **Immutable Build & Push:** Merging to `main` builds multi-architecture (`linux/amd64` + `linux/arm64`) images, attaches a CycloneDX SBOM artifact, and pushes immutable `sha-<short>` and `v<semver>` tags to GHCR.
+3. **Zero-SSH Automated EC2 Deployment & Rollback:**
+   * GitHub Actions authenticates to AWS via short-lived **OIDC** tokens and invokes `/opt/devops-app/deploy.sh <new_image>` over **AWS SSM**.
+   * `deploy.sh` records the last known-good image URI in `/opt/devops-app/current_image`, starts the new container with strict security flags, and runs a 36-second `/health` smoke test loop.
+   * If `/health` fails, `deploy.sh` automatically stops the broken container, restarts the previous healthy image tag, verifies `/health`, and exits non-zero so the CI/CD pipeline alerts the team.
+4. **Kubernetes Zero-Downtime Rollout & Rollback:**
+   * `Deployment` uses `maxSurge: 1` and `maxUnavailable: 0` paired with a `readinessProbe` on `/health` and a `preStop: sleep 5` hook + `SIGTERM` handler (`503` on `/health` during drain) so in-flight requests finish before pod termination.
+   * Rollbacks execute instantaneously via `kubectl rollout undo deployment/devops-app`.
+
+---
+
+## 7. Security Considerations
+
+* **Zero Static Cloud Credentials:** GitHub Actions assumes an AWS IAM role via OIDC (`id-token: write`) restricted to `repo:thesabbirbd/devops-engineer-assessment:ref:refs/heads/main`.
+* **No Inbound SSH (Port 22 Closed):** The EC2 Security Group allows only HTTP (`80`/`8080`); administrative access and deployments occur strictly through authenticated AWS Systems Manager (SSM) sessions.
+* **IMDSv2 & Encrypted Storage:** EC2 enforces IMDSv2 (`http_tokens = "required"`) to mitigate SSRF credential theft, and root EBS volumes are KMS/AES-256 encrypted.
+* **Container Defense-in-Depth:** Both Docker Compose and Kubernetes run the application as non-root (`UID 10001`), with `read_only` / `readOnlyRootFilesystem: true`, writable `/tmp` mounted as `tmpfs`/`emptyDir`, `no-new-privileges` / `allowPrivilegeEscalation: false`, and all Linux capabilities dropped (`cap_drop: ALL`).
+* **Observability Network Isolation:** Only Grafana (`3000`) is bound to the host interface. Prometheus (`9090`), Loki (`3100`), Alloy (`12345`), Node Exporter (`9100`), and cAdvisor (`8080`) communicate exclusively over the internal bridge network (`devops_internal_net`).
+* **Host Mount Justification (Node Exporter & cAdvisor):**
+  * `node-exporter` mounts `/proc`, `/sys`, and `/` as **read-only (`:ro`)** to read kernel CPU/memory counters and filesystem capacity without write access.
+  * `cadvisor` mounts `/`, `/var/run`, `/sys`, `/var/lib/docker/`, and `/dev/disk/` (`:ro`) with `/dev/kmsg` to inspect container cgroup memory/CPU limits and OOM events.
+
+---
+
+## 8. Observability Dashboards, Alerting & Error Spike Walkthrough
+
+### Alerting Rules & Threshold Rationale (`observability/prometheus/alert-rules.yml`)
+
+| Alert Name | Condition | `for` Duration | Engineering Reasoning |
+| :--- | :--- | :--- | :--- |
+| **`AppInstanceDown`** | `up{job="devops-app"} == 0` | `1m` | 4 consecutive failed 15s scrapes confirm a real service crash rather than a transient network blip, waking on-call quickly. |
+| **`HighHttpErrorRate`** | Error ratio (`4xx+5xx / total`) > `5%` | `2m` | Filters out isolated user typos (`404`) while catching sustained application regressions or bad deployments within 2 minutes. |
+| **`HostDiskUsageHigh`** | Root disk usage > `80%` | `5m` | Provides early warning before logs or Docker layers fill the disk (`100%` causes container and journal crashes); `5m` avoids brief temp-file spikes. |
+| **`ContainerMemoryNearLimit`** | Container memory > `85%` of cgroup limit | `2m` | Warns before the Linux kernel OOMKiller terminates the container abruptly. |
+
+### Dashboard Screenshots
+*(Run `./scripts/generate_traffic_and_spike.sh` and capture screenshots into `docs/screenshots/`)*
+* **Application Overview Dashboard (`docs/screenshots/dashboard-application.png`)**
+* **Host System Metrics Dashboard (`docs/screenshots/dashboard-host.png`)**
+* **Container Resource Metrics Dashboard (`docs/screenshots/dashboard-containers.png`)**
+
+### Incident Walkthrough: *"An error spike appears on the Application dashboard. How do you find the cause using these tools?"*
+
+1. **Scope the Blast Radius on the Application Dashboard (Metrics):**
+   * Look at the **HTTP Request & Error Rate by Endpoint / Status** panel to identify *when* the spike started, *which endpoint* is failing (e.g., `/debug/error` vs `/`), and *which HTTP status code* increased (`500` internal server error vs `404` client routing error).
+   * Check the **Request Latency Percentiles (p50 / p95 / p99)** panel right next to it: a sudden jump in `p99` alongside `500`s points toward upstream timeouts or resource saturation, whereas sub-5ms `500`s indicate an immediate application exception.
+2. **Correlate Logs in the Same View (Loki Panel):**
+   * Drag-select the exact spike window on the metrics graph; Grafana automatically synchronizes the time range of the **Application Structured JSON Logs** panel below it.
+   * Filter the Loki query to errors only:
+     ```logql
+     {container="devops-app", level="ERROR"} | json | status_code >= 500
+     ```
+   * Inspect the `message`, `exception`, `path`, and `request_id` fields to pinpoint the exact failing code path and trace a single failing request end-to-end.
+3. **Rule Out Infrastructure Contention (Container & Host Dashboards):**
+   * Switch to **Container Resource Metrics (cAdvisor)** to verify `devops-app` is not hitting its `256 MiB` memory limit (`ContainerMemoryNearLimit`) or CPU throttling (`0.50` cores).
+   * Check **Host System Metrics (Node Exporter)** to confirm host disk space (`< 80%`), memory, and network I/O are healthy.
+
+---
+
+## 9. Monthly AWS Production Cost Estimate (`us-east-1`)
+
+| AWS Resource | Specification | Free Tier (First 12 Months) | Standard On-Demand Monthly Cost |
+| :--- | :--- | :--- | :--- |
+| **EC2 Compute** | 1x `t3.micro` (2 vCPU, 1 GiB RAM, 730 hrs/mo) | `$0.00` (750 hrs/mo included) | `~$7.59 / mo` (`$0.0104/hr`) |
+| **EBS Storage** | 12 GB `gp3` encrypted root volume | `$0.00` (30 GB included) | `~$0.96 / mo` (`$0.08/GB-mo`) |
+| **CloudWatch Logs** | ~2 GB ingestion + 30-day retention | `$0.00` (5 GB ingestion/storage free) | `~$1.10 / mo` |
+| **S3 Terraform State** | < 10 MB versioned state + lockfiles | `$0.00` (5 GB included) | `~$0.05 / mo` |
+| **AWS SSM & IAM OIDC** | Standard instance management & federation | `$0.00` (Always free) | `$0.00 / mo` |
+| **Data Transfer Out** | ~10 GB/mo outbound HTTP responses | `$0.00` (100 GB/mo included) | `~$0.90 / mo` |
+| **Estimated Total** | | **`$0.00 / mo`** | **`~$10.60 / mo`** |
+
+---
+
+## 10. What I Would Improve With More Time
+
+1. **HTTPS Termination & Zero-Downtime Cloud ALB:** Place an Application Load Balancer with an ACM TLS certificate in front of an Auto Scaling Group so TLS is terminated cleanly and rolling instance replacements occur with zero dropped packets.
+2. **Distributed Tracing with OpenTelemetry & Grafana Tempo:** Instrument FastAPI with `opentelemetry-instrumentation-fastapi` and export traces to Tempo so Grafana can jump directly from an error exemplar in Prometheus/Loki to a full span waterfall.
+3. **Alertmanager Routing & Runbooks:** Wire Prometheus alert rules into Alertmanager with PagerDuty/Slack receivers and automated runbook links.
+4. **Image Signing with Cosign:** Sign pushed GHCR digests in GitHub Actions using keyless OIDC Cosign signatures and verify signatures via admission policy (Kyverno) before pods schedule in Kubernetes.
+
+---
+
+## 11. AI Tooling Usage Note
+
+AI assistants (Google Gemini and Antigravity) were used as productivity accelerators to scaffold boilerplate YAML/HCL configurations, Grafana dashboard JSON layouts, and initial unit test cases. Every file in this repository was manually reviewed, adjusted for security and low-cardinality best practices, and locally verified (`ruff`, `pytest`, `hadolint`, `shellcheck`, `docker compose`, `terraform validate`, and `kind` rollout/rollback tests) so I can explain and defend every architectural decision in detail.

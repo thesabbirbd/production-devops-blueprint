@@ -1,0 +1,64 @@
+groups:
+  - name: devops_assessment_alerts
+    rules:
+      # 1. Application Instance Down
+      - alert: AppInstanceDown
+        expr: up{job="devops-app"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: devops-app
+        annotations:
+          summary: 'Application instance {{ $labels.instance }} is unreachable'
+          description: "Prometheus has failed to scrape /metrics from devops-app for more than 1 minute."
+
+      # 2. High HTTP Error Rate (> 5% of total traffic)
+      - alert: HighHttpErrorRate
+        expr: |
+          (
+            sum(rate(http_request_errors_total[5m]))
+            /
+            clamp_min(sum(rate(http_requests_total[5m])), 0.001)
+          ) * 100 > 5
+        for: 2m
+        labels:
+          severity: warning
+          service: devops-app
+        annotations:
+          summary: 'High HTTP error rate ({{ printf "%.1f" $value }}%)'
+          description: "More than 5% of HTTP requests returned 4xx/5xx responses over the last 5 minutes."
+
+      # 3. Host Disk Usage Above 80%
+      - alert: HostDiskUsageHigh
+        expr: |
+          (
+            1 - (
+              node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay|squashfs"}
+              /
+              node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay|squashfs"}
+            )
+          ) * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+          component: host
+        annotations:
+          summary: 'Host root filesystem usage is {{ printf "%.1f" $value }}%'
+          description: "Root disk usage on the host has exceeded 80% for 5 consecutive minutes."
+
+      # 4. Container Memory Usage Close to Configured Limit (> 85%)
+      - alert: ContainerMemoryNearLimit
+        expr: |
+          (
+            container_memory_working_set_bytes{name!=""}
+            /
+            container_spec_memory_limit_bytes{name!=""}
+          ) * 100 > 85
+          and container_spec_memory_limit_bytes{name!=""} > 0
+        for: 2m
+        labels:
+          severity: warning
+          component: container
+        annotations:
+          summary: 'Container {{ $labels.name }} memory usage is at {{ printf "%.1f" $value }}% of its limit'
+          description: "Container working-set memory has stayed above 85% of its cgroup memory limit for 2 minutes (OOMKill risk)."

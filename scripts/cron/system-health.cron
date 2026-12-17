@@ -1,0 +1,5 @@
+# Run system health check every 5 minutes (install via: crontab scripts/cron/system-health.cron)
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+*/5 * * * * /usr/local/bin/system_health.sh --disk 80 --cpu 90 --mem 85 --log-file /var/log/system_health.log >/dev/null 2>&1

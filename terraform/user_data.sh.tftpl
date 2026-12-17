@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+dnf update -y
+dnf install -y docker
+systemctl enable --now docker
+
+docker pull "${container_image}"
+
+docker run -d \
+  --name devops-app \
+  --restart unless-stopped \
+  -p "${app_port}:8080" \
+  -e ENVIRONMENT="${environment}" \
+  -e LOG_LEVEL="INFO" \
+  --read-only \
+  --tmpfs /tmp:size=64m \
+  --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  --log-driver=awslogs \
+  --log-opt awslogs-region="${aws_region}" \
+  --log-opt awslogs-group="${log_group_name}" \
+  --log-opt awslogs-stream="ec2-app" \
+  "${container_image}"
