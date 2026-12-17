@@ -9,7 +9,6 @@ from fastapi.testclient import TestClient
 
 from app.main import APP_VERSION, JsonFormatter, app, app_state
 
-
 client = TestClient(app)
 
 
