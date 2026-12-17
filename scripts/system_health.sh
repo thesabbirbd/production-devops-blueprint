@@ -189,8 +189,8 @@ rotate_logs() {
 # Measure CPU utilization via /proc/stat delta over 0.5s (portable across Linux)
 get_cpu_usage() {
   if [[ -r /proc/stat ]]; then
-    local cpu1 user1 nice1 sys1 idle1 iowait1 irq1 softirq1 steal1 _rest1
-    local cpu2 user2 nice2 sys2 idle2 iowait2 irq2 softirq2 steal2 _rest2
+    local _cpu1 user1 nice1 sys1 idle1 iowait1 irq1 softirq1 steal1 _rest1
+    local _cpu2 user2 nice2 sys2 idle2 iowait2 irq2 softirq2 steal2 _rest2
     read -r _cpu1 user1 nice1 sys1 idle1 iowait1 irq1 softirq1 steal1 _rest1 < /proc/stat
     sleep 0.5
     read -r _cpu2 user2 nice2 sys2 idle2 iowait2 irq2 softirq2 steal2 _rest2 < /proc/stat
@@ -308,7 +308,7 @@ main() {
     (( exit_code < 1 )) && exit_code=1
   fi
 
-  local d_fs d_type d_pct d_mount d_size
+  local d_fs d_type d_pct d_mount _d_size
   for entry in "${disk_entries[@]}"; do
     IFS='|' read -r d_fs d_type d_pct d_mount _d_size <<< "$entry"
     if is_integer "$d_pct"; then
