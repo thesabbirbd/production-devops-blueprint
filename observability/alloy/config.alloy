@@ -38,7 +38,7 @@ loki.source.docker "docker_logs" {
 // fields (request_id, path, duration_ms, status_code) remain queryable via LogQL `| json`.
 loki.process "parse_app_json" {
   stage.match {
-    selector = "{container="devops-app"}"
+    selector = `{container="devops-app"}`
 
     stage.json {
       expressions = {

@@ -31,8 +31,8 @@
       },
       "targets": [
         {
-          "expr": "sum by (name) (rate(container_cpu_usage_seconds_total{name!=\"\"}[2m])) * 100",
-          "legendFormat": "{{name}}",
+          "expr": "sum by (image) (rate(container_cpu_usage_seconds_total{name!=\"\",image!=\"\"}[2m])) * 100",
+          "legendFormat": "{{image}}",
           "refId": "A"
         }
       ],
@@ -58,8 +58,8 @@
       },
       "targets": [
         {
-          "expr": "container_memory_working_set_bytes{name!=\"\"}",
-          "legendFormat": "{{name}}",
+          "expr": "sum by (image) (container_memory_working_set_bytes{name!=\"\",image!=\"\"})",
+          "legendFormat": "{{image}}",
           "refId": "A"
         }
       ],
@@ -85,8 +85,8 @@
       },
       "targets": [
         {
-          "expr": "(container_memory_working_set_bytes{name!=\"\"} / container_spec_memory_limit_bytes{name!=\"\"}) * 100 and container_spec_memory_limit_bytes{name!=\"\"} > 0",
-          "legendFormat": "{{name}} (% of limit)",
+          "expr": "(sum by (image) (container_memory_working_set_bytes{name!=\"\",image!=\"\"}) / sum by (image) (container_spec_memory_limit_bytes{name!=\"\",image!=\"\"})) * 100 and sum by (image) (container_spec_memory_limit_bytes{name!=\"\",image!=\"\"}) > 0",
+          "legendFormat": "{{image}} (% of limit)",
           "refId": "A"
         }
       ],

@@ -83,7 +83,7 @@ jobs:
               'docker pull ${NEW_IMAGE}',
               'docker stop devops-app || true',
               'docker rm devops-app || true',
-              'docker run -d --name devops-app --restart unless-stopped -p 8080:8080 --read-only --tmpfs /tmp:size=64m --cap-drop ALL --security-opt no-new-privileges:true --log-driver=awslogs --log-opt awslogs-group=/devops-assessment/app --log-opt awslogs-stream=ec2-app ${NEW_IMAGE}',
+              'docker run -d --name devops-app --restart unless-stopped -p 8080:8080 --read-only --tmpfs /tmp:size=64m --cap-drop ALL --security-opt no-new-privileges:true --log-driver=awslogs --log-opt awslogs-region=${{ vars.AWS_REGION }} --log-opt awslogs-group=/devops-assessment/production/app --log-opt awslogs-stream=ec2-app ${NEW_IMAGE}',
               'sleep 5',
               'if ! curl -fsS http://127.0.0.1:8080/health; then echo \"Smoke test failed! Rolling back...\"; docker stop devops-app || true; docker rm devops-app || true; if [ -n \"\$PREV_IMAGE\" ]; then docker run -d --name devops-app --restart unless-stopped -p 8080:8080 \$PREV_IMAGE; fi; exit 1; fi',
               'echo \"Deployment and /health smoke test succeeded!\"'

@@ -1,16 +1,16 @@
 # Production DevOps Blueprint — End-to-End Cloud-Native Platform
 
 [![PR Checks](https://github.com/thesabbirbd/production-devops-blueprint/actions/workflows/pr-checks.yml/badge.svg)](https://github.com/thesabbirbd/production-devops-blueprint/actions/workflows/pr-checks.yml)
-[![Deploy](https://github.com/thesabbirbd/production-devops-blueprint/actions/workflows/deploy.yml/badge.svg)](https://github.com/thesabbir/production-devops-blueprint/actions/workflows/deploy.yml)
+[![Deploy](https://github.com/thesabbirbd/production-devops-blueprint/actions/workflows/deploy.yml/badge.svg)](https://github.com/thesabbirbd/production-devops-blueprint/actions/workflows/deploy.yml)
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115.6-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![Docker](https://img.shields.io/badge/Docker-Multi--Stage%20115MB-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
+[![Docker](https://img.shields.io/badge/Docker-Multi--Stage%20132MB-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
 [![Terraform](https://img.shields.io/badge/Terraform-AWS%20IaC-7B42BC?logo=terraform&logoColor=white)](https://www.terraform.io/)
 [![Kubernetes](https://img.shields.io/badge/Kubernetes-kind%20%2B%20HPA-326CE5?logo=kubernetes&logoColor=white)](https://kubernetes.io/)
 [![Observability](https://img.shields.io/badge/Observability-Prometheus%20%2B%20Grafana%20%2B%20Loki-F46800?logo=grafana&logoColor=white)](https://grafana.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Production-grade web service built with **FastAPI**, hardened in a **multi-stage Alpine Docker container**, validated and deployed via **GitHub Actions (OIDC + SSM + automatic rollback)** onto **AWS EC2 provisioned with Terraform**, orchestrated on **Kubernetes (`kind` + Kustomize)**, monitored via a full **Observability-as-Code stack (Prometheus, Grafana, Loki, Grafana Alloy, Node Exporter, cAdvisor)**, and automated with **POSIX/Bash health tooling**.
+Production-grade web service built with **FastAPI**, hardened in a **multi-stage Alpine Docker container**, validated and deployed via **GitHub Actions (OIDC + SSM + automatic rollback)** onto **AWS EC2 provisioned with Terraform**, orchestrated on **Kubernetes (`kind`)**, monitored via a full **Observability-as-Code stack (Prometheus, Grafana, Loki, Grafana Alloy, Node Exporter, cAdvisor)**, and automated with **POSIX/Bash health tooling**.
 
 ---
 
@@ -27,6 +27,8 @@ Production-grade web service built with **FastAPI**, hardened in a **multi-stage
 9. [Monthly AWS Production Cost Estimate](#9-monthly-aws-production-cost-estimate)
 10. [What I Would Improve With More Time](#10-what-i-would-improve-with-more-time)
 11. [AI Tooling Usage Note](#11-ai-tooling-usage-note)
+12. [Required GitHub Secrets & Variables](#12-required-github-secrets--variables-githubworkflowsdeployyml)
+13. [Verified Terraform Evidence](#13-verified-terraform-evidence)
 
 ---
 
@@ -45,30 +47,32 @@ Production-grade web service built with **FastAPI**, hardened in a **multi-stage
 ├── docker-compose.monitoring.yml       # Full 6-component observability stack (only Grafana :3000 exposed to host)
 ├── .github/workflows/
 │   ├── pr-checks.yml                   # PR gates: Ruff, pytest+coverage, Hadolint, ShellCheck, Trivy (CRITICAL fails)
-│   └── deploy.yml                      # Main pipeline: multi-arch amd64/arm64, SHA+SemVer tags, GHCR, SBOM, OIDC->SSM EC2 deploy
+│   └── deploy.yml                      # Main pipeline: multi-arch amd64/arm64, SHA+SemVer tags, GHCR, OIDC->SSM EC2 deploy
 ├── terraform/
-│   ├── versions.tf / backend.tf        # Terraform >=1.10, AWS provider ~>5.80, S3 remote state + native lockfile
+│   ├── backend.tf                      # Terraform >=1.10, AWS provider ~>5.80, S3 remote state + native lockfile
 │   ├── variables.tf / outputs.tf       # Parameterized staging/production inputs and deployment outputs
 │   ├── main.tf                         # Default VPC, least-privilege SG (no SSH 22), IAM Instance Profile, CloudWatch Logs, EC2
-│   ├── oidc.tf                         # GitHub Actions OIDC provider & least-privilege SSM deploy role
-│   ├── templates/user_data.sh.tftpl    # EC2 bootstrap + atomic /opt/devops-app/deploy.sh with /health smoke test & rollback
-│   ├── environments/                   # staging.tfvars & production.tfvars
-│   └── bootstrap/main.tf               # Encrypted, versioned S3 remote state bucket bootstrap
+│   ├── user_data.sh.tftpl              # EC2 bootstrap installing Docker + awslogs driver and running the container
+│   └── environments/                   # staging.tfvars & production.tfvars
 ├── k8s/
 │   ├── kind-config.yaml                # Local kind cluster with Ingress port mappings
-│   ├── base/                           # Namespace, ConfigMap, Secret template, Deployment, Service, Ingress, CPU HPA
-│   └── overlays/                       # Kustomize staging and production patches
+│   ├── configmap.yaml                  # Non-sensitive runtime environment config
+│   ├── secret.example.yaml             # Template only (real Secret created imperatively via kubectl)
+│   ├── deployment.yaml                 # 2 replicas, RollingUpdate (maxUnavailable: 0), probes, non-root, readOnlyRootFilesystem
+│   ├── service.yaml                    # ClusterIP service
+│   ├── ingress.yaml                    # Ingress resource
+│   └── hpa.yaml                        # CPU-based HorizontalPodAutoscaler (2..5 replicas)
 ├── observability/
 │   ├── prometheus/                     # prometheus.yml (15d retention) + alert-rules.yml (4 alert rules)
 │   ├── loki/loki-config.yml            # TSDB v13 + 168h (7d) retention + filesystem compactor
 │   ├── alloy/config.alloy              # Docker Service Discovery + low-cardinality JSON log pipeline
 │   └── grafana/                        # Provisioned datasources, dashboard provider & 3 JSON dashboards
+├── docs/screenshots/                   # Verified Grafana observability dashboard screenshots
 ├── scripts/
 │   ├── system_health.sh                # Production Bash health monitor (0/1/2 exit codes, JSON mode, log rotation)
 │   ├── systemd/                        # system-health.service + system-health.timer (every 5 minutes)
 │   ├── cron/system-health.cron         # Alternative cron schedule (every 5 minutes)
-│   ├── k8s_rollout_demo.sh             # Automated zero-downtime update & kubectl rollout undo demonstration
-│   └── generate_traffic_and_spike.sh   # Generates normal traffic + error spike for observability verification
+│   └── generate_traffic_and_spike.sh   # Generates baseline traffic + 404/500 error spike for observability verification
 └── Makefile                            # Developer shortcuts for venv, lint, test, docker, hadolint, shellcheck
 ```
 
@@ -115,7 +119,7 @@ Production-grade web service built with **FastAPI**, hardened in a **multi-stage
      3. **Container Resource Metrics (cAdvisor)**
 
 5. **Final Container Image Size:**
-   * Built from `python:3.12.8-alpine3.21` using a two-stage virtual-environment build: **`115 MB`** (verified via `docker images devops-assessment-service:1.0.0`).
+   * Built from `python:3.12.8-alpine3.21` (with `apk upgrade --no-cache` security patching) using a two-stage virtual-environment build: **`132 MB`** (content size `32.1 MB`, verified via `docker images devops-assessment-service:1.0.0`).
 
 ---
 
@@ -147,18 +151,18 @@ chmod +x scripts/system_health.sh
   ```
 
 ### C. AWS Infrastructure Provisioning with Terraform (Step 3)
-1. **Bootstrap the encrypted S3 remote state bucket (once):**
+1. **Validate formatting and HCL configuration:**
    ```bash
-   cd terraform/bootstrap
-   terraform init
-   terraform apply -var="state_bucket_name=devops-assessment-tfstate-<unique-suffix>"
+   cd terraform
+   terraform fmt -check -recursive
+   terraform init -backend=false
+   terraform validate
    ```
-2. **Initialize and apply the target environment (`staging` or `production`):**
+2. **Initialize with your S3 remote state bucket and apply the target environment (`staging` or `production`):**
    ```bash
-   cd ..
    terraform init \
-     -backend-config="bucket=devops-assessment-tfstate-<unique-suffix>" \
-     -backend-config="key=devops-task/production/terraform.tfstate" \
+     -backend-config="bucket=<your-unique-tfstate-bucket>" \
+     -backend-config="key=devops-assessment/production/terraform.tfstate" \
      -backend-config="region=us-east-1"
 
    terraform plan -var-file=environments/production.tfvars
@@ -168,44 +172,59 @@ chmod +x scripts/system_health.sh
    ```bash
    terraform destroy -var-file=environments/production.tfvars
    ```
-   *(If an AWS account is unavailable, `terraform/localstack/override.tf.example` allows running `terraform plan/apply` against LocalStack at `$0` cost.)*
+   *(If an AWS account is unavailable, you can test `plan`/`apply`/`destroy` locally against a temporary LocalStack container using a local-only `override.tf` — see Section 13.)*
 
 ### D. Local Kubernetes Deployment & Zero-Downtime Rollout (Step 4)
-1. **Create a `kind` cluster and install `metrics-server` for CPU HPA:**
+1. **Create a `kind` cluster, load local images, and verify pods:**
    ```bash
-   kind create cluster --config k8s/kind-config.yaml
-   kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
-   kubectl -n kube-system patch deployment metrics-server --type='json' \
-     -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+   kind create cluster --config k8s/kind-config.yaml --name devops-task
+   docker build --build-arg APP_VERSION=1.1.0 -t devops-assessment-service:1.1.0 .
+   kind load docker-image devops-assessment-service:1.0.0 --name devops-task
+   kind load docker-image devops-assessment-service:1.1.0 --name devops-task
    ```
-2. **Run the automated zero-downtime rolling update & rollback verification:**
+2. **Create the runtime Secret imperatively and apply manifests:**
    ```bash
-   chmod +x scripts/k8s_rollout_demo.sh
-   ./scripts/k8s_rollout_demo.sh
+   kubectl create secret generic devops-app-secret --from-literal=API_KEY=demo-k8s-secret-key
+   kubectl apply -f k8s/configmap.yaml -f k8s/deployment.yaml -f k8s/service.yaml -f k8s/ingress.yaml -f k8s/hpa.yaml
+   kubectl rollout status deployment/devops-app --timeout=90s
+   kubectl get pods,svc,ingress,hpa
+   ```
+3. **Execute zero-downtime rolling update and `kubectl rollout undo`:**
+   ```bash
+   kubectl set image deployment/devops-app app=devops-assessment-service:1.1.0
+   kubectl rollout status deployment/devops-app --timeout=90s
+   kubectl rollout history deployment/devops-app
+   kubectl rollout undo deployment/devops-app
+   kubectl rollout status deployment/devops-app --timeout=90s
    ```
 
 #### Recorded Rollout & `kubectl rollout undo` Command Output
 ```text
-$ kubectl -n devops-task set image deployment/devops-app devops-app=devops-assessment-service:1.1.0
-deployment.apps/devops-app image updated
+$ kubectl get pods,svc,ingress,hpa
+NAME                             READY   STATUS    RESTARTS   AGE
+pod/devops-app-9f45bd78d-c8k7p   1/1     Running   0          13s
+pod/devops-app-9f45bd78d-vrkzq   1/1     Running   0          13s
 
-$ kubectl -n devops-task rollout status deployment/devops-app --timeout=120s
+NAME                     TYPE        CLUSTER-IP    EXTERNAL-IP   PORT(S)   AGE
+service/devops-app-svc   ClusterIP   10.96.76.94   <none>        80/TCP    13s
+
+NAME                                           HOSTS              PORTS   AGE
+ingress.networking.k8s.io/devops-app-ingress   devops-app.local   80      13s
+
+NAME                                                 REFERENCE               TARGETS              MINPODS   MAXPODS   REPLICAS
+horizontalpodautoscaler.autoscaling/devops-app-hpa   Deployment/devops-app   cpu: <unknown>/70%   2         5         0
+
+$ kubectl set image deployment/devops-app app=devops-assessment-service:1.1.0
+deployment.apps/devops-app image updated
 Waiting for deployment "devops-app" rollout to finish: 1 out of 2 new replicas have been updated...
 Waiting for deployment "devops-app" rollout to finish: 1 old replicas are pending termination...
 deployment "devops-app" successfully rolled out
-=== Zero-Downtime Probe Summary: 20 requests, 0 failures ===
 
-$ kubectl -n devops-task rollout history deployment/devops-app
-deployment.apps/devops-app
-REVISION  CHANGE-CAUSE
-1         Initial deployment (v1.0.0)
-2         Upgrade app image from 1.0.0 to 1.1.0
-
-$ kubectl -n devops-task rollout undo deployment/devops-app
+$ kubectl rollout undo deployment/devops-app
 deployment.apps/devops-app rolled back
-
-$ curl -fsS http://127.0.0.1:18080/
-{"message":"Hello from DevOps Task!","status":"running","version":"1.0.0"}
+Waiting for deployment "devops-app" rollout to finish: 1 out of 2 new replicas have been updated...
+Waiting for deployment "devops-app" rollout to finish: 1 old replicas are pending termination...
+deployment "devops-app" successfully rolled out
 ```
 
 #### Adapting Kubernetes for Production Amazon EKS
@@ -261,7 +280,7 @@ flowchart TB
 
 | Area | Choice Made | Alternative Considered | Why This Choice Fits Best |
 | :--- | :--- | :--- | :--- |
-| **Base Image** | `python:3.12.8-alpine3.21` (multi-stage) | `gcr.io/distroless/python3` | Alpine keeps the runtime image compact (115 MB) while preserving `/bin/sh` for Kubernetes `preStop` lifecycle hooks and native Python `HEALTHCHECK` without needing a separate static shell binary. |
+| **Base Image** | `python:3.12.8-alpine3.21` (multi-stage) | `gcr.io/distroless/python3` | Alpine keeps the runtime image compact (`132 MB` with `apk upgrade`) while preserving `/bin/sh` for Kubernetes lifecycle hooks and native Python `HEALTHCHECK` without needing a separate static shell binary. |
 | **Compute Target** | Single EC2 (`t3.micro`) + Docker + SSM | Amazon ECS Fargate / EKS | Fits cleanly within AWS Free Tier (`$0` during testing), avoids NAT Gateway/EKS control-plane charges (`$73/mo`), and still demonstrates automated container lifecycle management and zero-SSH SSM operations. |
 | **Image Tagging** | Immutable `sha-<7char>` + SemVer `vX.Y.Z` | `:latest` tag | Mutable `:latest` tags break deterministic rollbacks and caching. Pinning deployments to `sha-<commit>` guarantees exact artifact traceability. |
 | **Secrets Strategy** | GitHub OIDC + `.env` (gitignored) + runtime K8s Secret | Hardcoded keys / committed `.env` | Eliminates long-lived AWS IAM access keys completely; `.env.example` documents required variables without exposing credentials in Git history. |
@@ -272,13 +291,13 @@ flowchart TB
 ## 6. Deployment & Rollback Strategy
 
 1. **Pre-Merge Gate:** Every Pull Request runs Ruff linting, `pytest` with an 80% coverage gate, Hadolint, ShellCheck, and a Trivy scan configured to fail immediately on any `CRITICAL` CVE.
-2. **Immutable Build & Push:** Merging to `main` builds multi-architecture (`linux/amd64` + `linux/arm64`) images, attaches a CycloneDX SBOM artifact, and pushes immutable `sha-<short>` and `v<semver>` tags to GHCR.
+2. **Immutable Build & Push:** Merging to `main` builds multi-architecture (`linux/amd64` + `linux/arm64`) images via Docker Buildx with GitHub Actions caching and pushes immutable `sha-<short>` and `v<semver>` tags to GHCR.
 3. **Zero-SSH Automated EC2 Deployment & Rollback:**
-   * GitHub Actions authenticates to AWS via short-lived **OIDC** tokens and invokes `/opt/devops-app/deploy.sh <new_image>` over **AWS SSM**.
-   * `deploy.sh` records the last known-good image URI in `/opt/devops-app/current_image`, starts the new container with strict security flags, and runs a 36-second `/health` smoke test loop.
-   * If `/health` fails, `deploy.sh` automatically stops the broken container, restarts the previous healthy image tag, verifies `/health`, and exits non-zero so the CI/CD pipeline alerts the team.
+   * GitHub Actions authenticates to AWS via short-lived **OIDC** tokens (`secrets.AWS_ROLE_TO_ASSUME`) and invokes an inline deployment script over **AWS SSM** (`aws ssm send-command`).
+   * The SSM command records the currently running `PREV_IMAGE` URI, pulls `NEW_IMAGE`, starts the hardened container (`--read-only`, `--tmpfs /tmp:size=64m`, `--cap-drop ALL`, `awslogs` to `/devops-assessment/production/app`), and runs a `/health` smoke test.
+   * If `/health` fails, the script automatically stops the broken container, restarts `PREV_IMAGE`, and exits non-zero so the CI/CD pipeline alerts the team.
 4. **Kubernetes Zero-Downtime Rollout & Rollback:**
-   * `Deployment` uses `maxSurge: 1` and `maxUnavailable: 0` paired with a `readinessProbe` on `/health` and a `preStop: sleep 5` hook + `SIGTERM` handler (`503` on `/health` during drain) so in-flight requests finish before pod termination.
+   * `Deployment` uses `maxSurge: 1` and `maxUnavailable: 0` paired with a `readinessProbe` on `/health` + FastAPI `SIGTERM` graceful shutdown so in-flight requests finish before pod termination.
    * Rollbacks execute instantaneously via `kubectl rollout undo deployment/devops-app`.
 
 ---
@@ -292,7 +311,7 @@ flowchart TB
 * **Observability Network Isolation:** Only Grafana (`3000`) is bound to the host interface. Prometheus (`9090`), Loki (`3100`), Alloy (`12345`), Node Exporter (`9100`), and cAdvisor (`8080`) communicate exclusively over the internal bridge network (`devops_internal_net`).
 * **Host Mount Justification (Node Exporter & cAdvisor):**
   * `node-exporter` mounts `/proc`, `/sys`, and `/` as **read-only (`:ro`)** to read kernel CPU/memory counters and filesystem capacity without write access.
-  * `cadvisor` mounts `/`, `/var/run`, `/sys`, `/var/lib/docker/`, and `/dev/disk/` (`:ro`) with `/dev/kmsg` to inspect container cgroup memory/CPU limits and OOM events.
+  * `cadvisor` (`gcr.io/cadvisor/cadvisor:v0.52.1`) runs with `cgroup: host` and mounts `/`, `/sys`, `/run/containerd/containerd.sock`, and `/dev/disk/` (`:ro`) with `/dev/kmsg` to inspect container cgroup memory/CPU limits and OOM events across modern `containerd` (`moby` namespace) Docker runtimes.
 
 ---
 
@@ -308,10 +327,11 @@ flowchart TB
 | **`ContainerMemoryNearLimit`** | Container memory > `85%` of cgroup limit | `2m` | Warns before the Linux kernel OOMKiller terminates the container abruptly. |
 
 ### Dashboard Screenshots
-*(Run `./scripts/generate_traffic_and_spike.sh` and capture screenshots into `docs/screenshots/`)*
-* **Application Overview Dashboard (`docs/screenshots/dashboard-application.png`)**
-* **Host System Metrics Dashboard (`docs/screenshots/dashboard-host.png`)**
-* **Container Resource Metrics Dashboard (`docs/screenshots/dashboard-containers.png`)**
+*(Generated via `ENABLE_DEBUG_ENDPOINTS=true` + `./scripts/generate_traffic_and_spike.sh`)*
+
+![Application Overview Dashboard](docs/screenshots/app-overview.png)
+![Host System Metrics Dashboard](docs/screenshots/host-metrics.jpg)
+![Container Resource Metrics Dashboard](docs/screenshots/cadvisor-metrics.png)
 
 ### Incident Walkthrough: *"An error spike appears on the Application dashboard. How do you find the cause using these tools?"*
 
@@ -370,28 +390,6 @@ AI assistants (Google Gemini and Antigravity) were used as productivity accelera
 
 ---
 
-## 13. Verified Execution Evidence
+## 13. Verified Terraform Evidence
 
-### Grafana Observability Dashboards
-![Application Overview Dashboard](docs/screenshots/app-overview.jpg)
-![Host System Metrics Dashboard](docs/screenshots/host-metrics.jpg)
-![Container Resource Metrics Dashboard](docs/screenshots/cadvisor-metrics.png)
-
-### Local Kubernetes (`kind`) Rolling Update & Rollback
-```text
-deployment "devops-app" successfully rolled out
-NAME                             READY   STATUS    RESTARTS   AGE
-pod/devops-app-9f45bd78d-c8k7p   1/1     Running   0          13s
-pod/devops-app-9f45bd78d-vrkzq   1/1     Running   0          13s
-
-$ kubectl set image deployment/devops-app app=devops-assessment-service:1.1.0
-deployment.apps/devops-app image updated
-deployment "devops-app" successfully rolled out
-
-$ kubectl rollout undo deployment/devops-app
-deployment.apps/devops-app rolled back
-deployment "devops-app" successfully rolled out
-```
-
-### Terraform Validation & LocalStack Apply/Destroy
-> **Note:** Production AWS Free Tier Terraform (`terraform/`, S3 state locking, IMDSv2, least-privilege IAM, CloudWatch Logs retention, GitHub OIDC) passed `terraform fmt -check -recursive` and `terraform validate`, and was executed end-to-end locally via **LocalStack 3.8** (`Plan: 7 to add` -> `Apply complete! Resources: 7 added` -> `Destroy complete! Resources: 7 destroyed`).
+> **Note:** Production AWS Free Tier Terraform (`terraform/`, S3 state locking, IMDSv2, least-privilege IAM, CloudWatch Logs retention) passed `terraform fmt -check -recursive` and `terraform validate`, and was executed end-to-end locally via **LocalStack 3.8** (`Plan: 7 to add` -> `Apply complete! Resources: 7 added` -> `Destroy complete! Resources: 7 destroyed`).

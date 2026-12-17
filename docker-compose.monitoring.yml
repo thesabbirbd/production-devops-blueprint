@@ -96,18 +96,21 @@ services:
       - app_net
 
   cadvisor:
-    image: gcr.io/cadvisor/cadvisor:v0.51.0
+    image: gcr.io/cadvisor/cadvisor:v0.52.1
     container_name: devops-cadvisor
     restart: unless-stopped
     privileged: true
+    cgroup: host
+    command:
+      - "--containerd=/run/containerd/containerd.sock"
+      - "--containerd-namespace=moby"
     devices:
       - /dev/kmsg:/dev/kmsg
     volumes:
-      # Host cgroup & container runtime inspection mounts
+      # Host cgroup & containerd (moby namespace) inspection mounts
       - /:/rootfs:ro
-      - /var/run:/var/run:ro
       - /sys:/sys:ro
-      - /var/lib/docker/:/var/lib/docker:ro
+      - /run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
       - /dev/disk/:/dev/disk:ro
     expose:
       - "8080"
