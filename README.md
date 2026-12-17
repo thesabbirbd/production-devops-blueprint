@@ -357,3 +357,41 @@ flowchart TB
 ## 11. AI Tooling Usage Note
 
 AI assistants (Google Gemini and Antigravity) were used as productivity accelerators to scaffold boilerplate YAML/HCL configurations, Grafana dashboard JSON layouts, and initial unit test cases. Every file in this repository was manually reviewed, adjusted for security and low-cardinality best practices, and locally verified (`ruff`, `pytest`, `hadolint`, `shellcheck`, `docker compose`, `terraform validate`, and `kind` rollout/rollback tests) so I can explain and defend every architectural decision in detail.
+
+---
+
+## 12. Required GitHub Secrets & Variables (`.github/workflows/deploy.yml`)
+
+| Type | Name | Purpose |
+| --- | --- | --- |
+| **Secret** | `AWS_ROLE_TO_ASSUME` | GitHub OIDC IAM Role ARN for passwordless AWS authentication |
+| **Variable** | `AWS_REGION` | Target AWS region (e.g., `us-east-1`) |
+| **Variable** | `EC2_INSTANCE_ID` | Target EC2 instance ID from `terraform output -raw instance_id` (SSM deploy runs when set) |
+
+---
+
+## 13. Verified Execution Evidence
+
+### Grafana Observability Dashboards
+![Application Overview Dashboard](docs/screenshots/app-overview.jpg)
+![Host System Metrics Dashboard](docs/screenshots/host-metrics.jpg)
+![Container Resource Metrics Dashboard](docs/screenshots/cadvisor-metrics.png)
+
+### Local Kubernetes (`kind`) Rolling Update & Rollback
+```text
+deployment "devops-app" successfully rolled out
+NAME                             READY   STATUS    RESTARTS   AGE
+pod/devops-app-9f45bd78d-c8k7p   1/1     Running   0          13s
+pod/devops-app-9f45bd78d-vrkzq   1/1     Running   0          13s
+
+$ kubectl set image deployment/devops-app app=devops-assessment-service:1.1.0
+deployment.apps/devops-app image updated
+deployment "devops-app" successfully rolled out
+
+$ kubectl rollout undo deployment/devops-app
+deployment.apps/devops-app rolled back
+deployment "devops-app" successfully rolled out
+```
+
+### Terraform Validation & LocalStack Apply/Destroy
+> **Note:** Production AWS Free Tier Terraform (`terraform/`, S3 state locking, IMDSv2, least-privilege IAM, CloudWatch Logs retention, GitHub OIDC) passed `terraform fmt -check -recursive` and `terraform validate`, and was executed end-to-end locally via **LocalStack 3.8** (`Plan: 7 to add` -> `Apply complete! Resources: 7 added` -> `Destroy complete! Resources: 7 destroyed`).
