@@ -85,8 +85,8 @@ Production-grade web service built with **FastAPI**, hardened in a **multi-stage
 
 1. **Clone the repository and configure local environment variables:**
    ```bash
-   git clone https://github.com/thesabbirbd/devops-engineer-assessment.git
-   cd devops-engineer-assessment
+   git clone https://github.com/thesabbirbd/production-devops-blueprint.git
+   cd production-devops-blueprint
    cp .env.example .env
    ```
 
@@ -285,7 +285,7 @@ flowchart TB
 
 ## 7. Security Considerations
 
-* **Zero Static Cloud Credentials:** GitHub Actions assumes an AWS IAM role via OIDC (`id-token: write`) restricted to `repo:thesabbirbd/devops-engineer-assessment:ref:refs/heads/main`.
+* **Zero Static Cloud Credentials:** GitHub Actions assumes an AWS IAM role via OIDC (`id-token: write`) restricted to `repo:thesabbirbd/production-devops-blueprint:ref:refs/heads/main`.
 * **No Inbound SSH (Port 22 Closed):** The EC2 Security Group allows only HTTP (`80`/`8080`); administrative access and deployments occur strictly through authenticated AWS Systems Manager (SSM) sessions.
 * **IMDSv2 & Encrypted Storage:** EC2 enforces IMDSv2 (`http_tokens = "required"`) to mitigate SSRF credential theft, and root EBS volumes are KMS/AES-256 encrypted.
 * **Container Defense-in-Depth:** Both Docker Compose and Kubernetes run the application as non-root (`UID 10001`), with `read_only` / `readOnlyRootFilesystem: true`, writable `/tmp` mounted as `tmpfs`/`emptyDir`, `no-new-privileges` / `allowPrivilegeEscalation: false`, and all Linux capabilities dropped (`cap_drop: ALL`).
