@@ -46,7 +46,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Create dedicated non-root user & group (UID/GID 10001)
-RUN addgroup -g 10001 -S appgroup && \
+RUN apk upgrade --no-cache && \
+    addgroup -g 10001 -S appgroup && \
     adduser -u 10001 -S appuser -G appgroup -h /app -s /sbin/nologin
 
 # Copy virtualenv and application code with strict ownership

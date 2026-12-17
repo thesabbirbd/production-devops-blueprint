@@ -189,11 +189,11 @@ rotate_logs() {
 # Measure CPU utilization via /proc/stat delta over 0.5s (portable across Linux)
 get_cpu_usage() {
   if [[ -r /proc/stat ]]; then
-    local cpu1 user1 nice1 sys1 idle1 iowait1 irq1 softirq1 steal1 _rest1
-    local cpu2 user2 nice2 sys2 idle2 iowait2 irq2 softirq2 steal2 _rest2
-    read -r cpu1 user1 nice1 sys1 idle1 iowait1 irq1 softirq1 steal1 _rest1 < /proc/stat
+    local _cpu1 user1 nice1 sys1 idle1 iowait1 irq1 softirq1 steal1 _rest1
+    local _cpu2 user2 nice2 sys2 idle2 iowait2 irq2 softirq2 steal2 _rest2
+    read -r _cpu1 user1 nice1 sys1 idle1 iowait1 irq1 softirq1 steal1 _rest1 < /proc/stat
     sleep 0.5
-    read -r cpu2 user2 nice2 sys2 idle2 iowait2 irq2 softirq2 steal2 _rest2 < /proc/stat
+    read -r _cpu2 user2 nice2 sys2 idle2 iowait2 irq2 softirq2 steal2 _rest2 < /proc/stat
 
     local idle_all1=$(( idle1 + iowait1 ))
     local idle_all2=$(( idle2 + iowait2 ))
@@ -308,9 +308,9 @@ main() {
     (( exit_code < 1 )) && exit_code=1
   fi
 
-  local d_fs d_type d_pct d_mount d_size
+  local d_fs d_type d_pct d_mount _d_size
   for entry in "${disk_entries[@]}"; do
-    IFS='|' read -r d_fs d_type d_pct d_mount d_size <<< "$entry"
+    IFS='|' read -r d_fs d_type d_pct d_mount _d_size <<< "$entry"
     if is_integer "$d_pct"; then
       if (( d_pct >= DISK_CRIT )); then
         alerts+=("[CRITICAL] Disk usage on ${d_mount} (${d_fs}) is ${d_pct}% >= ${DISK_CRIT}%")
@@ -332,7 +332,7 @@ main() {
   # Build JSON representation
   local disks_json="" first=true
   for entry in "${disk_entries[@]}"; do
-    IFS='|' read -r d_fs d_type d_pct d_mount d_size <<< "$entry"
+    IFS='|' read -r d_fs d_type d_pct d_mount _d_size <<< "$entry"
     [[ "$first" == true ]] && first=false || disks_json+=","
     disks_json+=$(printf '{"filesystem":"%s","type":"%s","mount":"%s","use_percent":%s}' \
       "$(json_escape "$d_fs")" "$(json_escape "$d_type")" "$(json_escape "$d_mount")" "${d_pct:-0}")
@@ -371,7 +371,7 @@ main() {
   text_report+="Load Avg  : ${load1} (1m), ${load5} (5m), ${load15} (15m)"$'\n'
   text_report+="Disks     :"$'\n'
   for entry in "${disk_entries[@]}"; do
-    IFS='|' read -r d_fs d_type d_pct d_mount d_size <<< "$entry"
+    IFS='|' read -r d_fs d_type d_pct d_mount _d_size <<< "$entry"
     text_report+="  - ${d_mount} (${d_fs}, ${d_type}): ${d_pct}% used"$'\n'
   done
   text_report+="Top 5 Processes by Memory:"$'\n'
