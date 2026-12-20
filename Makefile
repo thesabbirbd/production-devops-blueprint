@@ -1,4 +1,4 @@
-.PHONY: help venv test lint docker-build docker-up docker-down health-check shellcheck hadolint
+.PHONY: help venv test lint docker-build docker-up docker-down health-check shellcheck hadolint helm-lint
 
 PYTHON ?= python3
 VENV ?= .venv
@@ -32,10 +32,15 @@ docker-down: ## Stop local docker compose stack
 	docker compose down
 
 shellcheck: ## Lint Bash scripts with ShellCheck
-	shellcheck scripts/system_health.sh
+	shellcheck --severity=warning scripts/*.sh
 
 hadolint: ## Lint Dockerfile with Hadolint (via Docker)
 	docker run --rm -i hadolint/hadolint:v2.12.0 < Dockerfile
+
+helm-lint: ## Lint Helm chart with base, staging, and production values
+	helm lint helm/devops-app
+	helm lint helm/devops-app -f helm/devops-app/values-staging.yaml
+	helm lint helm/devops-app -f helm/devops-app/values-production.yaml
 
 health-check: ## Execute system_health.sh in human and JSON modes
 	chmod +x scripts/system_health.sh

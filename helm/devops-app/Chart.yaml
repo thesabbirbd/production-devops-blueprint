@@ -1,0 +1,6 @@
+apiVersion: v2
+name: devops-app
+description: Production-hardened FastAPI web service Helm chart
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

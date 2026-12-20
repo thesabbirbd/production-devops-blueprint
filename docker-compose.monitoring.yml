@@ -21,9 +21,31 @@ services:
         limits:
           cpus: "0.50"
           memory: 512M
+    depends_on:
+      - alertmanager
     networks:
       - app_net
 
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: devops-alertmanager
+    restart: unless-stopped
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+    volumes:
+      - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_data:/alertmanager
+    # Internal Docker network only — not published to host
+    expose:
+      - "9093"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.15"
+          memory: 128M
+    networks:
+      - app_net
   loki:
     image: grafana/loki:3.3.2
     container_name: devops-loki
@@ -151,6 +173,7 @@ services:
 
 volumes:
   prometheus_data:
+  alertmanager_data:
   loki_data:
   alloy_data:
   grafana_data:

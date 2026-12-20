@@ -7,7 +7,10 @@
 [![Docker](https://img.shields.io/badge/Docker-Multi--Stage%20132MB-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
 [![Terraform](https://img.shields.io/badge/Terraform-AWS%20IaC-7B42BC?logo=terraform&logoColor=white)](https://www.terraform.io/)
 [![Kubernetes](https://img.shields.io/badge/Kubernetes-kind%20%2B%20HPA-326CE5?logo=kubernetes&logoColor=white)](https://kubernetes.io/)
-[![Observability](https://img.shields.io/badge/Observability-Prometheus%20%2B%20Grafana%20%2B%20Loki-F46800?logo=grafana&logoColor=white)](https://grafana.com/)
+[![Helm](https://img.shields.io/badge/Helm-v3%20Chart-0F1689?logo=helm&logoColor=white)](helm/devops-app/Chart.yaml)
+[![Ansible](https://img.shields.io/badge/Ansible-Server%20Hardening-EE0000?logo=ansible&logoColor=white)](ansible/playbook.yml)
+[![Cosign](https://img.shields.io/badge/Supply%20Chain-Cosign%20%2B%20CycloneDX%20SBOM-4C1?logo=sigstore&logoColor=white)](.github/workflows/deploy.yml)
+[![Observability](https://img.shields.io/badge/Observability-Prometheus%20%2B%20Alertmanager%20%2B%20Grafana%20%2B%20Loki-F46800?logo=grafana&logoColor=white)](https://grafana.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 Production-grade web service built with **FastAPI**, hardened in a **multi-stage Alpine Docker container**, validated and deployed via **GitHub Actions (OIDC + SSM + automatic rollback)** onto **AWS EC2 provisioned with Terraform**, orchestrated on **Kubernetes (`kind`)**, monitored via a full **Observability-as-Code stack (Prometheus, Grafana, Loki, Grafana Alloy, Node Exporter, cAdvisor)**, and automated with **POSIX/Bash health tooling**.
@@ -29,6 +32,7 @@ Production-grade web service built with **FastAPI**, hardened in a **multi-stage
 11. [AI Tooling Usage Note](#11-ai-tooling-usage-note)
 12. [Required GitHub Secrets & Variables](#12-required-github-secrets--variables-githubworkflowsdeployyml)
 13. [Verified Terraform Evidence](#13-verified-terraform-evidence)
+14. [Bonus Features Implemented & Verification](#14-bonus-features-implemented--verification)
 
 ---
 
@@ -46,8 +50,8 @@ Production-grade web service built with **FastAPI**, hardened in a **multi-stage
 ├── docker-compose.yml                  # Local app stack on port 8080 (read-only rootfs, cap_drop ALL, resource limits)
 ├── docker-compose.monitoring.yml       # Full 6-component observability stack (only Grafana :3000 exposed to host)
 ├── .github/workflows/
-│   ├── pr-checks.yml                   # PR gates: Ruff, pytest+coverage, Hadolint, ShellCheck, Trivy (CRITICAL fails)
-│   └── deploy.yml                      # Main pipeline: multi-arch amd64/arm64, SHA+SemVer tags, GHCR, OIDC->SSM EC2 deploy
+│   ├── pr-checks.yml                   # PR gates: Ruff, pytest+coverage, Hadolint, ShellCheck, Helm Lint, Trivy (CRITICAL fails)
+│   └── deploy.yml                      # Main pipeline: multi-arch amd64/arm64, SHA+SemVer tags, GHCR, SBOM+Cosign, OIDC->SSM EC2 deploy
 ├── terraform/
 │   ├── backend.tf                      # Terraform >=1.10, AWS provider ~>5.80, S3 remote state + native lockfile
 │   ├── variables.tf / outputs.tf       # Parameterized staging/production inputs and deployment outputs
@@ -62,8 +66,14 @@ Production-grade web service built with **FastAPI**, hardened in a **multi-stage
 │   ├── service.yaml                    # ClusterIP service
 │   ├── ingress.yaml                    # Ingress resource
 │   └── hpa.yaml                        # CPU-based HorizontalPodAutoscaler (2..5 replicas)
+├── helm/
+│   └── devops-app/                     # Helm v3 chart (Chart.yaml, values.yaml, values-staging.yaml, values-production.yaml, templates/)
+├── ansible/
+│   ├── inventory.ini.example           # Sample Ansible inventory for target Linux hosts
+│   └── playbook.yml                    # Idempotent SSH/UFW/fail2ban hardening + system_health.sh systemd timer setup
 ├── observability/
 │   ├── prometheus/                     # prometheus.yml (15d retention) + alert-rules.yml (4 alert rules)
+│   ├── alertmanager/alertmanager.yml   # Alert routing, grouping, inhibition & Slack/Discord webhook receiver
 │   ├── loki/loki-config.yml            # TSDB v13 + 168h (7d) retention + filesystem compactor
 │   ├── alloy/config.alloy              # Docker Service Discovery + low-cardinality JSON log pipeline
 │   └── grafana/                        # Provisioned datasources, dashboard provider & 3 JSON dashboards
@@ -94,7 +104,7 @@ Production-grade web service built with **FastAPI**, hardened in a **multi-stage
    cp .env.example .env
    ```
 
-2. **Start the application and all 6 observability services (`Prometheus`, `Grafana`, `Loki`, `Grafana Alloy`, `Node Exporter`, `cAdvisor`):**
+2. **Start the application and all observability services (`Prometheus`, `Alertmanager`, `Grafana`, `Loki`, `Grafana Alloy`, `Node Exporter`, `cAdvisor`):**
    ```bash
    ENABLE_DEBUG_ENDPOINTS=true docker compose -f docker-compose.yml -f docker-compose.monitoring.yml up -d --build
    ```
@@ -241,19 +251,19 @@ deployment "devops-app" successfully rolled out
 
 ```mermaid
 flowchart LR
-    Dev[Developer Push / PR] --> PR[PR Workflow: Ruff, Pytest, Hadolint, ShellCheck, Trivy]
-    PR -->|Merge to main| Main[Main Workflow: Buildx Multi-Arch amd64/arm64 + SBOM]
-    Main -->|Push sha-xxx & v1.0.0| GHCR[(GitHub Container Registry)]
-    Main -->|GitHub OIDC AssumeRole| AWSIAM[AWS IAM Role - No Static Keys]
-    AWSIAM -->|AWS SSM SendCommand| EC2[AWS EC2 Instance - AL2023]
+    Dev["Developer Push / PR"] --> PR["PR Workflow: Ruff, Pytest, Hadolint, ShellCheck, Helm Lint, Trivy"]
+    PR -->|Merge to main| Main["Main Workflow: Buildx Multi-Arch amd64/arm64 + CycloneDX SBOM + Keyless Cosign"]
+    Main -->|Push sha-xxx & v1.0.0| GHCR[("GitHub Container Registry")]
+    Main -->|GitHub OIDC AssumeRole| AWSIAM["AWS IAM Role - No Static Keys"]
+    AWSIAM -->|AWS SSM SendCommand| EC2["AWS EC2 Instance - AL2023"]
     GHCR -->|docker pull| EC2
-    EC2 -->|awslogs driver| CW[(CloudWatch Logs)]
+    EC2 -->|awslogs driver| CW[("CloudWatch Logs")]
 
-    subgraph K8s[Local Kubernetes Cluster - kind]
-        Ing[NGINX Ingress] --> Svc[ClusterIP Service :80]
-        Svc --> Pod1[Pod v1.0.0 non-root ro-fs]
-        Svc --> Pod2[Pod v1.0.0 non-root ro-fs]
-        HPA[CPU HPA 2..5 pods] -.-> Pod1
+    subgraph K8s["Local Kubernetes Cluster - kind / Helm v3 Chart (staging & prod)"]
+        Ing["NGINX Ingress"] --> Svc["ClusterIP Service :80"]
+        Svc --> Pod1["Pod v1.0.0 non-root ro-fs"]
+        Svc --> Pod2["Pod v1.0.0 non-root ro-fs"]
+        HPA["CPU HPA 2..6 pods"] -.-> Pod1
     end
 ```
 
@@ -261,16 +271,17 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    App[FastAPI Container :8080] -->|/metrics| Prom[Prometheus TSDB 15d]
-    Node[Node Exporter :9100] -->|Host CPU/Mem/Disk/Net| Prom
-    CAdv[cAdvisor :8080] -->|Container cgroup metrics| Prom
+    App["FastAPI Container :8080"] -->|/metrics| Prom["Prometheus TSDB 15d"]
+    Node["Node Exporter :9100"] -->|Host CPU/Mem/Disk/Net| Prom
+    CAdv["cAdvisor :8080"] -->|Container cgroup metrics| Prom
 
-    App -->|JSON stdout| Sock[/var/run/docker.sock/]
-    Sock -->|Docker SD| Alloy[Grafana Alloy]
-    Alloy -->|Low-cardinality labels + JSON| Loki[(Loki TSDB 7d)]
+    App -->|JSON stdout| Sock["/var/run/docker.sock"]
+    Sock -->|Docker SD| Alloy["Grafana Alloy"]
+    Alloy -->|Low-cardinality labels + JSON| Loki[("Loki TSDB 7d")]
 
-    Prom -->|Alert Rules| Alerts[4 Active Alert Rules]
-    Prom --> Graf[Grafana :3000 - Only Exposed Port]
+    Prom -->|4 Active Alert Rules| AM["Alertmanager :9093"]
+    AM -->|Grouped Alerts| Hook["Slack / Discord Webhook"]
+    Prom --> Graf["Grafana :3000 - Only Exposed Port"]
     Loki --> Graf
 ```
 
@@ -291,7 +302,7 @@ flowchart TB
 ## 6. Deployment & Rollback Strategy
 
 1. **Pre-Merge Gate:** Every Pull Request runs Ruff linting, `pytest` with an 80% coverage gate, Hadolint, ShellCheck, and a Trivy scan configured to fail immediately on any `CRITICAL` CVE.
-2. **Immutable Build & Push:** Merging to `main` builds multi-architecture (`linux/amd64` + `linux/arm64`) images via Docker Buildx with GitHub Actions caching and pushes immutable `sha-<short>` and `v<semver>` tags to GHCR.
+2. **Immutable Build, SBOM & Keyless Signing:** Merging to `main` builds multi-architecture (`linux/amd64` + `linux/arm64`) images via Docker Buildx with GitHub Actions caching, pushes immutable `sha-<short>` and `v<semver>` tags to GHCR, generates a **CycloneDX JSON SBOM** (`anchore/sbom-action`) uploaded as a workflow artifact, and signs the pushed digest keylessly with **Sigstore Cosign** via GitHub OIDC.
 3. **Zero-SSH Automated EC2 Deployment & Rollback:**
    * GitHub Actions authenticates to AWS via short-lived **OIDC** tokens (`secrets.AWS_ROLE_TO_ASSUME`) and invokes an inline deployment script over **AWS SSM** (`aws ssm send-command`).
    * The SSM command records the currently running `PREV_IMAGE` URI, pulls `NEW_IMAGE`, starts the hardened container (`--read-only`, `--tmpfs /tmp:size=64m`, `--cap-drop ALL`, `awslogs` to `/devops-assessment/production/app`), and runs a `/health` smoke test.
@@ -308,7 +319,7 @@ flowchart TB
 * **No Inbound SSH (Port 22 Closed):** The EC2 Security Group allows only HTTP (`80`/`8080`); administrative access and deployments occur strictly through authenticated AWS Systems Manager (SSM) sessions.
 * **IMDSv2 & Encrypted Storage:** EC2 enforces IMDSv2 (`http_tokens = "required"`) to mitigate SSRF credential theft, and root EBS volumes are KMS/AES-256 encrypted.
 * **Container Defense-in-Depth:** Both Docker Compose and Kubernetes run the application as non-root (`UID 10001`), with `read_only` / `readOnlyRootFilesystem: true`, writable `/tmp` mounted as `tmpfs`/`emptyDir`, `no-new-privileges` / `allowPrivilegeEscalation: false`, and all Linux capabilities dropped (`cap_drop: ALL`).
-* **Observability Network Isolation:** Only Grafana (`3000`) is bound to the host interface. Prometheus (`9090`), Loki (`3100`), Alloy (`12345`), Node Exporter (`9100`), and cAdvisor (`8080`) communicate exclusively over the internal bridge network (`devops_internal_net`).
+* **Observability Network Isolation:** Only Grafana (`3000`) is bound to the host interface. Prometheus (`9090`), Alertmanager (`9093`), Loki (`3100`), Alloy (`12345`), Node Exporter (`9100`), and cAdvisor (`8080`) communicate exclusively over the internal bridge network (`devops_internal_net`).
 * **Host Mount Justification (Node Exporter & cAdvisor):**
   * `node-exporter` mounts `/proc`, `/sys`, and `/` as **read-only (`:ro`)** to read kernel CPU/memory counters and filesystem capacity without write access.
   * `cadvisor` (`gcr.io/cadvisor/cadvisor:v0.52.1`) runs with `cgroup: host` and mounts `/`, `/sys`, `/run/containerd/containerd.sock`, and `/dev/disk/` (`:ro`) with `/dev/kmsg` to inspect container cgroup memory/CPU limits and OOM events across modern `containerd` (`moby` namespace) Docker runtimes.
@@ -369,8 +380,8 @@ flowchart TB
 
 1. **HTTPS Termination & Zero-Downtime Cloud ALB:** Place an Application Load Balancer with an ACM TLS certificate in front of an Auto Scaling Group so TLS is terminated cleanly and rolling instance replacements occur with zero dropped packets.
 2. **Distributed Tracing with OpenTelemetry & Grafana Tempo:** Instrument FastAPI with `opentelemetry-instrumentation-fastapi` and export traces to Tempo so Grafana can jump directly from an error exemplar in Prometheus/Loki to a full span waterfall.
-3. **Alertmanager Routing & Runbooks:** Wire Prometheus alert rules into Alertmanager with PagerDuty/Slack receivers and automated runbook links.
-4. **Image Signing with Cosign:** Sign pushed GHCR digests in GitHub Actions using keyless OIDC Cosign signatures and verify signatures via admission policy (Kyverno) before pods schedule in Kubernetes.
+3. **In-Cluster Kubernetes Monitoring & Admission Policy:** Deploy `kube-prometheus-stack` inside Kubernetes and enforce Cosign image signature verification via Kyverno before pods are scheduled.
+4. **Automated Secret Rotation:** Integrate External Secrets Operator (ESO) with AWS Secrets Manager for automated credential rotation in EKS.
 
 ---
 
@@ -393,3 +404,29 @@ AI assistants (Google Gemini and Antigravity) were used as productivity accelera
 ## 13. Verified Terraform Evidence
 
 > **Note:** Production AWS Free Tier Terraform (`terraform/`, S3 state locking, IMDSv2, least-privilege IAM, CloudWatch Logs retention) passed `terraform fmt -check -recursive` and `terraform validate`, and was executed end-to-end locally via **LocalStack 3.8** (`Plan: 7 to add` -> `Apply complete! Resources: 7 added` -> `Destroy complete! Resources: 7 destroyed`).
+
+---
+
+## 14. Bonus Features Implemented & Verification
+
+1. **Alertmanager with Slack/Discord Routing (`observability/alertmanager/alertmanager.yml`):**
+   * Runs `prom/alertmanager:v0.27.0` strictly on `devops_internal_net` (`expose: ["9093"]`, zero host ports) with severity-based routing, grouping, and critical-inhibits-warning rules.
+   * Verify config: `docker exec devops-alertmanager amtool check-config /etc/alertmanager/alertmanager.yml`
+2. **Webhook Alerts in `scripts/system_health.sh` (`ALERT_WEBHOOK_URL`):**
+   * Sends Slack/Discord-compatible JSON payloads on warning/critical exits and fails safely (`|| true`) if unreachable.
+   * Example: `ALERT_WEBHOOK_URL="https://hooks.slack.com/services/T000/B000/XXXX" ./scripts/system_health.sh --disk 80`
+3. **CycloneDX SBOM & Keyless OIDC Cosign Signing (`.github/workflows/deploy.yml`):**
+   * Generates `sbom-cyclonedx.json` via `anchore/sbom-action@v0.24.4` (uploaded as a workflow artifact) and signs the pushed multi-arch GHCR digest keylessly via Sigstore Cosign.
+   * Verify signature:
+     ```bash
+     cosign verify \
+       --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+       --certificate-identity-regexp "https://github.com/thesabbirbd/production-devops-blueprint/.github/workflows/deploy.yml@refs/heads/main" \
+       ghcr.io/thesabbirbd/production-devops-blueprint:v1.0.0
+     ```
+4. **Kubernetes Helm v3 Chart with Staging & Production Values (`helm/devops-app/`):**
+   * Packages Deployment, ConfigMap, Service, Ingress, and HPA with `values-staging.yaml` and `values-production.yaml` (zero plaintext secrets; references runtime `existingSecret`).
+   * Verify locally: `make helm-lint`
+5. **Ansible Server Hardening & Health Automation Playbook (`ansible/`):**
+   * Idempotent playbook (`ansible/playbook.yml`) applying OS security updates, SSH hardening, UFW/fail2ban setup, and deploying `system_health.sh` + `system-health.timer`.
+   * Verify syntax: `ansible-playbook --syntax-check -i ansible/inventory.ini.example ansible/playbook.yml`

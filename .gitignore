@@ -34,3 +34,8 @@ crash.log
 .DS_Store
 .vscode/
 .idea/
+
+# Ansible
+ansible/inventory.ini
+!ansible/inventory.ini.example
+*.retry

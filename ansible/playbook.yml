@@ -1,0 +1,110 @@
+---
+- name: Harden Linux Server & Deploy System Health Automation
+  hosts: app_servers
+  become: true
+  vars:
+    app_http_port: 8080
+    ssh_port: 22
+
+  tasks:
+    - name: Update OS security packages on Debian/Ubuntu
+      ansible.builtin.apt:
+        update_cache: true
+        upgrade: safe
+      when: ansible_facts['os_family'] == 'Debian'
+
+    - name: Update OS security packages on RedHat/Amazon Linux
+      ansible.builtin.dnf:
+        name: "*"
+        security: true
+        state: latest
+      when: ansible_facts['os_family'] == 'RedHat'
+
+    - name: Install baseline hardening and monitoring utilities
+      ansible.builtin.package:
+        name:
+          - fail2ban
+          - curl
+          - ca-certificates
+        state: present
+
+    - name: Install UFW firewall on Debian/Ubuntu
+      ansible.builtin.apt:
+        name: ufw
+        state: present
+      when: ansible_facts['os_family'] == 'Debian'
+
+    - name: Harden SSH daemon configuration
+      ansible.builtin.lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: "{{ item.regexp }}"
+        line: "{{ item.line }}"
+        validate: "/usr/sbin/sshd -t -f %s"
+      loop:
+        - { regexp: "^#?PermitRootLogin", line: "PermitRootLogin no" }
+        - { regexp: "^#?PasswordAuthentication", line: "PasswordAuthentication no" }
+        - { regexp: "^#?MaxAuthTries", line: "MaxAuthTries 3" }
+        - { regexp: "^#?X11Forwarding", line: "X11Forwarding no" }
+      notify: Restart sshd
+
+    - name: Check UFW firewall status on Debian/Ubuntu
+      ansible.builtin.command: ufw status
+      register: ufw_status
+      changed_when: false
+      when: ansible_facts['os_family'] == 'Debian'
+
+    - name: Allow SSH, HTTP, and application ports in UFW
+      ansible.builtin.command: "ufw allow {{ item }}/tcp"
+      loop:
+        - "{{ ssh_port }}"
+        - "80"
+        - "{{ app_http_port }}"
+      changed_when: true
+      when:
+        - ansible_facts['os_family'] == 'Debian'
+        - "'Status: active' not in ufw_status.stdout"
+
+    - name: Enable UFW firewall on Debian/Ubuntu
+      ansible.builtin.command: ufw --force enable
+      changed_when: "'Firewall is active' not in ufw_status.stdout"
+      when:
+        - ansible_facts['os_family'] == 'Debian'
+        - "'Status: active' not in ufw_status.stdout"
+
+    - name: Ensure fail2ban is enabled and running
+      ansible.builtin.service:
+        name: fail2ban
+        enabled: true
+        state: started
+
+    - name: Install system_health.sh monitoring script
+      ansible.builtin.copy:
+        src: ../scripts/system_health.sh
+        dest: /usr/local/bin/system_health.sh
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install systemd service and timer units for system health checks
+      ansible.builtin.copy:
+        src: "../scripts/systemd/{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - system-health.service
+        - system-health.timer
+
+    - name: Reload systemd and enable 5-minute system-health.timer
+      ansible.builtin.systemd:
+        name: system-health.timer
+        daemon_reload: true
+        enabled: true
+        state: started
+
+  handlers:
+    - name: Restart sshd
+      ansible.builtin.service:
+        name: "{{ 'ssh' if ansible_facts['os_family'] == 'Debian' else 'sshd' }}"
+        state: restarted

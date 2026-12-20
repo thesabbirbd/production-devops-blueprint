@@ -48,7 +48,18 @@ jobs:
           dockerfile: Dockerfile
 
       - name: Lint Shell Scripts (ShellCheck)
-        run: shellcheck scripts/system_health.sh
+        run: shellcheck --severity=warning scripts/*.sh
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: "v3.16.4"
+
+      - name: Lint Kubernetes Helm Chart
+        run: |
+          helm lint helm/devops-app
+          helm lint helm/devops-app -f helm/devops-app/values-staging.yaml
+          helm lint helm/devops-app -f helm/devops-app/values-production.yaml
 
   container-security-scan:
     name: Build & Trivy Vulnerability Scan

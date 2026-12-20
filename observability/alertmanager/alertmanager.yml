@@ -1,0 +1,36 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: "slack-or-discord-webhook"
+  group_by: ["alertname", "service", "component"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers:
+        - severity="critical"
+      receiver: "slack-or-discord-webhook"
+      group_wait: 10s
+      repeat_interval: 1h
+    - matchers:
+        - severity="warning"
+      receiver: "slack-or-discord-webhook"
+      group_wait: 30s
+      repeat_interval: 4h
+
+inhibit_rules:
+  - source_matchers:
+      - severity="critical"
+    target_matchers:
+      - severity="warning"
+    equal: ["service", "component"]
+
+receivers:
+  - name: "slack-or-discord-webhook"
+    # Replace url (or use url_file: /run/secrets/alert_webhook_url) with your
+    # Slack Incoming Webhook or Discord Webhook (<discord_webhook_url>/slack).
+    # Default safe loopback endpoint keeps Alertmanager bootable with zero hardcoded secrets.
+    webhook_configs:
+      - url: "http://127.0.0.1:9093/-/healthy"
+        send_resolved: true
