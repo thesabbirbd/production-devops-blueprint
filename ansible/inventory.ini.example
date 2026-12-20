@@ -1,0 +1,9 @@
+[app_servers]
+ec2-prod-01 ansible_host=203.0.113.10 ansible_user=ubuntu ansible_ssh_private_key_file=~/.ssh/id_ed25519
+
+[app_servers:vars]
+app_http_port=8080
+ssh_port=22
+health_disk_warn=80
+health_cpu_warn=90
+health_mem_warn=85

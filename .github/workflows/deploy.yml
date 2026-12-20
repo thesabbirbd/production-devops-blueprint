@@ -44,6 +44,7 @@ jobs:
           echo "sha_tag=sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
 
       - name: Build and push multi-arch image
+        id: build_push
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -56,6 +57,33 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:v${{ steps.meta.outputs.app_ver }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Generate CycloneDX SBOM for pushed image digest
+        uses: anchore/sbom-action@v0.24.4
+        with:
+          image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build_push.outputs.digest }}
+          registry-username: ${{ github.actor }}
+          registry-password: ${{ secrets.GITHUB_TOKEN }}
+          format: cyclonedx-json
+          output-file: sbom-cyclonedx.json
+          upload-artifact: "false"
+          upload-release-assets: "false"
+
+      - name: Upload CycloneDX SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-cyclonedx-${{ steps.meta.outputs.sha_tag }}
+          path: sbom-cyclonedx.json
+          retention-days: 30
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3.7.0
+
+      - name: Keyless OIDC sign pushed image digest with Cosign
+        env:
+          COSIGN_YES: "true"
+        run: |
+          cosign sign --yes "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.build_push.outputs.digest }}"
 
   deploy-ec2:
     name: Deploy to EC2 via SSM + Smoke Test + Rollback

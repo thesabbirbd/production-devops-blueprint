@@ -5,6 +5,11 @@ global:
     cluster: local-docker
     project: devops-assessment
 
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
 rule_files:
   - /etc/prometheus/alert-rules.yml
 
